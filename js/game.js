@@ -1098,7 +1098,7 @@
                 return list;
             }
             case 'mode': return [b('math', 'Math', 430), b('words', 'Words / Letters', 496), b('back', 'Back', 562)];
-            case 'math': return [b('addition', 'Addition', 430), b('subtraction', 'Subtraction', 490), b('prime', 'Prime Numbers', 550), b('algebra', 'Linear Equations', 610), b('order', 'Order of Operations', 670), b('back', 'Back', 730)];
+            case 'math': return [b('addition', 'Addition', 430), b('subtraction', 'Subtraction', 490), b('prime', 'Prime Numbers', 550), b('order', 'Order of Operations', 610), b('algebra', 'Linear Equations', 670), b('back', 'Back', 730)];
             case 'words': return [b('sight', 'Sight Words', 430), b('back', 'Back', 496)];
             case 'settings': return [b('minus', '\u2212', 360, 170, 80, 64), b('plus', '+', 360, 390, 80, 64), b('inc', 'Incremental', 460, 280, 200, 64), b('back', 'Back', 700)];
             case 'scores': return [b('back', 'Back', 740)];
