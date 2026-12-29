@@ -17,7 +17,7 @@
 
     // The panel is laid out at this size and scaled to fit the screen
     const PW = 640, PH = 840;
-    const GRID = 8, CELL = 75, GX = 20, GY = 112;            // the board: 8 x 8 cells of 75, at (20, 112)
+    const GX = 20, GY = 132;            // the board: 600px wide at (20, 132); cell size is 600 / boardSize
     const EAT_ANIM_S = 0.6;
     const HOLO = 'rgb(200,245,255)';
 
@@ -38,9 +38,11 @@
     })));
 
     // ------------------------------------------------------------------ game state
-    let state = 'loading';     // loading, splash, menu, mode, settings, scores, game, over
-    let grid = [], addGrid = [], algebraGrid = [];
-    let additionMode = false, subtractionMode = false, algebraMode = false, targetNumber = 0, primesEaten = 0, additionRound = 0;
+    let state = 'loading';     // loading, splash, menu, mode, math, words, settings, scores, game, over
+    let grid = [], addGrid = [], algebraGrid = [], ooGrid = [], wordGrid = [];
+    let additionMode = false, subtractionMode = false, algebraMode = false, ooMode = false, wordMode = false, targetNumber = 0, primesEaten = 0, additionRound = 0;
+    let boardSize = 4;   // 4 for all math modes, 2 for sight words
+    let wordSentence = '', wordTarget = null, wordCorrectWord = '';
     let workOverlay = null, pendingGameOver = false;
     let maxTarget = Math.min(20, Math.max(5, parseInt(localStorage.getItem('mm_maxTarget') || '10', 10)));
     let incrementalMode = localStorage.getItem('mm_incremental') === 'true';
@@ -121,9 +123,239 @@
         return {a, b, c, x, correctX: x, claimedX: claimed, eq, steps, mutation};
     }
 
+    // Incremental tier 1: a(x + b) = c — distribute first, then undo as before.
+    function makeAlgebraTier1(a, x, b, mutation) {
+        if (x + b <= 1) return null; // keep the right side positive
+        const c = a * (x + b);
+        const eq = `${a}(x${b >= 0 ? '+' + b : '-' + Math.abs(b)})=${c}`;
+        const expanded = `${a}x${b >= 0 ? '+' + a * b : '-' + a * Math.abs(b)}=${c}`;
+        const mid = c - a * b; // a*x
+        const subNote = b >= 0 ? `Subtract ${a * b} from both sides` : `Add ${-a * b} to both sides`;
+        let claimed, steps;
+        if (mutation === 'correct') {
+            claimed = x;
+            steps = [
+                {text: eq, note: 'Start', bad: false},
+                {text: expanded, note: `Distribute ${a}`, bad: false},
+                {text: `${a}x = ${mid}`, note: subNote, bad: false},
+                {text: `x = ${x}`, note: `Divide both sides by ${a}`, bad: false},
+            ];
+        } else if (mutation === 'forgotDistribute') {
+            if ((c - b) % a !== 0 || (c - b) / a === x || (c - b) / a <= 0) return null;
+            claimed = (c - b) / a;
+            steps = [
+                {text: eq, note: 'Start', bad: false},
+                {text: `${a}x = ${c - b}`, note: `Treated ${a}(x${b >= 0 ? '+' + b : '-' + Math.abs(b)}) as ${a}x${b >= 0 ? '+' + b : '-' + Math.abs(b)} — forgot to distribute`, bad: true},
+                {text: `x = ${claimed}`, note: `Divide both sides by ${a}`, bad: false},
+            ];
+        } else if (mutation === 'signFlip') {
+            const wrongMid = c + a * b;
+            if (wrongMid % a !== 0 || wrongMid / a === x || wrongMid <= 0) return null;
+            claimed = wrongMid / a;
+            steps = [
+                {text: eq, note: 'Start', bad: false},
+                {text: expanded, note: `Distribute ${a}`, bad: false},
+                {text: `${a}x = ${wrongMid}`, note: b >= 0 ? `Should subtract ${a * b}, not add it` : `Should add ${-a * b}, not subtract it`, bad: true},
+                {text: `x = ${claimed}`, note: `Divide both sides by ${a}`, bad: false},
+            ];
+        } else if (mutation === 'forgotDivide') {
+            claimed = mid;
+            steps = [
+                {text: eq, note: 'Start', bad: false},
+                {text: expanded, note: `Distribute ${a}`, bad: false},
+                {text: `${a}x = ${mid}`, note: subNote, bad: false},
+                {text: `x = ${claimed}`, note: `Forgot to divide by ${a}`, bad: true},
+            ];
+        } else if (mutation === 'offByOne') {
+            claimed = x + (irnd(0, 1) ? 1 : -1);
+            if (claimed < 1) claimed = x + 1;
+            steps = [
+                {text: eq, note: 'Start', bad: false},
+                {text: expanded, note: `Distribute ${a}`, bad: false},
+                {text: `${a}x = ${mid}`, note: subNote, bad: false},
+                {text: `x = ${claimed}`, note: `Division slip: ${mid} ÷ ${a} is ${x}, not ${claimed}`, bad: true},
+            ];
+        } else return null;
+        return {a, b, c, x, correctX: x, claimedX: claimed, eq, steps, mutation};
+    }
+
+    // Incremental tier 2: ax + b = dx + e — variable on both sides, combine first.
+    function makeAlgebraTier2(a, d, x, b, mutation) {
+        if (a <= d) return null;
+        const diff = a - d;
+        const e = diff * x + b;
+        if (e <= 0) return null; // keep the right side positive
+        const eq = `${a}x${b >= 0 ? '+' + b : '-' + Math.abs(b)}=${d}x${e >= 0 ? '+' + e : '-' + Math.abs(e)}`;
+        const combined = `${diff}x${b >= 0 ? '+' + b : '-' + Math.abs(b)}=${e}`;
+        const mid = e - b; // diff*x
+        const subNote = b >= 0 ? `Subtract ${b} from both sides` : `Add ${-b} to both sides`;
+        let claimed, steps;
+        if (mutation === 'correct') {
+            claimed = x;
+            steps = [
+                {text: eq, note: 'Start', bad: false},
+                {text: combined, note: `Subtract ${d}x from both sides`, bad: false},
+                {text: `${diff}x = ${mid}`, note: subNote, bad: false},
+                {text: `x = ${x}`, note: `Divide both sides by ${diff}`, bad: false},
+            ];
+        } else if (mutation === 'forgotDx') {
+            if ((e - b) % a !== 0 || (e - b) / a === x || (e - b) / a <= 0) return null;
+            claimed = (e - b) / a;
+            steps = [
+                {text: eq, note: 'Start', bad: false},
+                {text: `${a}x = ${e - b}`, note: `Skipped subtracting ${d}x — forgot the variable on the right`, bad: true},
+                {text: `x = ${claimed}`, note: `Divide both sides by ${a}`, bad: false},
+            ];
+        } else if (mutation === 'forgotCombine') {
+            if (e % a !== 0 || e / a === x || e / a <= 0) return null;
+            claimed = e / a;
+            steps = [
+                {text: eq, note: 'Start', bad: false},
+                {text: `${a}x = ${e}`, note: `Skipped subtracting ${d}x and ${b}`, bad: true},
+                {text: `x = ${claimed}`, note: `Divide both sides by ${a}`, bad: false},
+            ];
+        } else if (mutation === 'signFlip') {
+            const wrongMid = e + b;
+            if (wrongMid % diff !== 0 || wrongMid / diff === x || wrongMid <= 0) return null;
+            claimed = wrongMid / diff;
+            steps = [
+                {text: eq, note: 'Start', bad: false},
+                {text: combined, note: `Subtract ${d}x from both sides`, bad: false},
+                {text: `${diff}x = ${wrongMid}`, note: b >= 0 ? `Should subtract ${b}, not add it` : `Should add ${-b}, not subtract it`, bad: true},
+                {text: `x = ${claimed}`, note: `Divide both sides by ${diff}`, bad: false},
+            ];
+        } else if (mutation === 'forgotDivide') {
+            claimed = mid;
+            steps = [
+                {text: eq, note: 'Start', bad: false},
+                {text: combined, note: `Subtract ${d}x from both sides`, bad: false},
+                {text: `${diff}x = ${mid}`, note: subNote, bad: false},
+                {text: `x = ${claimed}`, note: `Forgot to divide by ${diff}`, bad: true},
+            ];
+        } else if (mutation === 'offByOne') {
+            claimed = x + (irnd(0, 1) ? 1 : -1);
+            if (claimed < 1) claimed = x + 1;
+            steps = [
+                {text: eq, note: 'Start', bad: false},
+                {text: combined, note: `Subtract ${d}x from both sides`, bad: false},
+                {text: `${diff}x = ${mid}`, note: subNote, bad: false},
+                {text: `x = ${claimed}`, note: `Division slip: ${mid} ÷ ${diff} is ${x}, not ${claimed}`, bad: true},
+            ];
+        } else return null;
+        return {a, d, b, c: e, x, correctX: x, claimedX: claimed, eq, steps, mutation};
+    }
+
+    // Order of Operations: one expression, a claimed answer. 'correct' follows PEMDAS;
+    // 'wrong' works left to right or ignores parentheses, and the bad step is marked.
+    function makeOOProblem(t, a, b, c, d, mutation) {
+        const S = (text, note, bad = false) => ({text, note, bad});
+        let expr, correct, wrong, cSteps, wSteps;
+        if (t === 0) { // a + b*c
+            expr = `${a}+${b}*${c}`; correct = a + b * c; wrong = (a + b) * c;
+            cSteps = [S(expr, 'Start'), S(`${b}*${c} = ${b * c}`, 'Multiplication first'), S(`${a}+${b * c} = ${correct}`, 'Then add')];
+            wSteps = [S(expr, 'Start'), S(`${a}+${b} = ${a + b}`, 'Added first — wrong order', true), S(`${a + b}*${c} = ${wrong}`, 'Then multiplied')];
+        } else if (t === 1) { // a - b*c, keep the answer positive
+            if (a <= b * c) return null;
+            expr = `${a}-${b}*${c}`; correct = a - b * c; wrong = (a - b) * c;
+            cSteps = [S(expr, 'Start'), S(`${b}*${c} = ${b * c}`, 'Multiplication first'), S(`${a}-${b * c} = ${correct}`, 'Then subtract')];
+            wSteps = [S(expr, 'Start'), S(`${a}-${b} = ${a - b}`, 'Subtracted first — wrong order', true), S(`${a - b}*${c} = ${wrong}`, 'Then multiplied')];
+        } else if (t === 2) { // (a+b)*c
+            expr = `(${a}+${b})*${c}`; correct = (a + b) * c; wrong = a + b * c;
+            cSteps = [S(expr, 'Start'), S(`${a}+${b} = ${a + b}`, 'Parentheses first'), S(`${a + b}*${c} = ${correct}`, 'Then multiply')];
+            wSteps = [S(expr, 'Start'), S(`${b}*${c} = ${b * c}`, 'Ignored the parentheses, multiplied first', true), S(`${a}+${b * c} = ${wrong}`, 'Then added')];
+        } else if (t === 3) { // (a-b)*c
+            if (a <= b) return null;
+            expr = `(${a}-${b})*${c}`; correct = (a - b) * c; wrong = a - b * c;
+            cSteps = [S(expr, 'Start'), S(`${a}-${b} = ${a - b}`, 'Parentheses first'), S(`${a - b}*${c} = ${correct}`, 'Then multiply')];
+            wSteps = [S(expr, 'Start'), S(`${b}*${c} = ${b * c}`, 'Ignored the parentheses, multiplied first', true), S(`${a}-${b * c} = ${wrong}`, 'Then subtracted')];
+        } else if (t === 4) { // a + b*c - d
+            expr = `${a}+${b}*${c}-${d}`; correct = a + b * c - d; wrong = (a + b) * c - d;
+            cSteps = [S(expr, 'Start'), S(`${b}*${c} = ${b * c}`, 'Multiplication first'), S(`${a}+${b * c} = ${a + b * c}`, 'Then add'), S(`${a + b * c}-${d} = ${correct}`, 'Then subtract')];
+            wSteps = [S(expr, 'Start'), S(`${a}+${b} = ${a + b}`, 'Added first — wrong order', true), S(`${a + b}*${c} = ${(a + b) * c}`, 'Then multiplied'), S(`${(a + b) * c}-${d} = ${wrong}`, 'Then subtracted')];
+        } else if (t === 5) { // a*b + c*d
+            expr = `${a}*${b}+${c}*${d}`; correct = a * b + c * d; wrong = (a * b + c) * d;
+            cSteps = [S(expr, 'Start'), S(`${a}*${b} = ${a * b}`, 'First multiplication'), S(`${c}*${d} = ${c * d}`, 'Second multiplication'), S(`${a * b}+${c * d} = ${correct}`, 'Then add')];
+            wSteps = [S(expr, 'Start'), S(`${a}*${b} = ${a * b}`, 'First multiplication'), S(`${a * b}+${c} = ${a * b + c}`, 'Added before the second multiplication — wrong order', true), S(`${a * b + c}*${d} = ${wrong}`, 'Then multiplied')];
+        } else if (t === 6) { // (a+b)*c + d
+            expr = `(${a}+${b})*${c}+${d}`; correct = (a + b) * c + d; wrong = a + b * c + d;
+            cSteps = [S(expr, 'Start'), S(`${a}+${b} = ${a + b}`, 'Parentheses first'), S(`${a + b}*${c} = ${(a + b) * c}`, 'Then multiply'), S(`${(a + b) * c}+${d} = ${correct}`, 'Then add')];
+            wSteps = [S(expr, 'Start'), S(`${b}*${c} = ${b * c}`, 'Ignored the parentheses, multiplied first', true), S(`${a}+${b * c} = ${a + b * c}`, 'Then added'), S(`${a + b * c}+${d} = ${wrong}`, 'Then added')];
+        } else if (t === 7) { // a + b/c, b divisible by c
+            if (b % c !== 0) return null;
+            expr = `${a}+${b}/${c}`; correct = a + b / c; wrong = Math.round((a + b) / c);
+            if (wrong === correct) return null;
+            cSteps = [S(expr, 'Start'), S(`${b}/${c} = ${b / c}`, 'Division first'), S(`${a}+${b / c} = ${correct}`, 'Then add')];
+            wSteps = [S(expr, 'Start'), S(`${a}+${b} = ${a + b}`, 'Added first — wrong order', true), S(`${a + b}/${c} = ${wrong}`, 'Then divided')];
+        } else if (t === 8) { // a^b + c: exponent first, then add
+            if (a ** b === a * b) return null;
+            expr = `${a}^${b}+${c}`; correct = a ** b + c; wrong = a * b + c;
+            cSteps = [S(expr, 'Start'), S(`${a}^${b} = ${a ** b}`, 'Exponent first'), S(`${a ** b}+${c} = ${correct}`, 'Then add')];
+            wSteps = [S(expr, 'Start'), S(`${a}^${b} = ${a * b}`, 'Exponent treated as multiplication — wrong', true), S(`${a * b}+${c} = ${wrong}`, 'Then added')];
+        } else if (t === 9) { // a + b^c: exponent first, then add
+            if (b ** c === b * c) return null;
+            expr = `${a}+${b}^${c}`; correct = a + b ** c; wrong = a + b * c;
+            cSteps = [S(expr, 'Start'), S(`${b}^${c} = ${b ** c}`, 'Exponent first'), S(`${a}+${b ** c} = ${correct}`, 'Then add')];
+            wSteps = [S(expr, 'Start'), S(`${b}^${c} = ${b * c}`, 'Exponent treated as multiplication — wrong', true), S(`${a}+${b * c} = ${wrong}`, 'Then added')];
+        } else if (t === 10) { // (a+b)^c: parentheses first, then exponent
+            expr = `(${a}+${b})^${c}`; correct = (a + b) ** c; wrong = a + b ** c;
+            if (correct === wrong) return null;
+            cSteps = [S(expr, 'Start'), S(`${a}+${b} = ${a + b}`, 'Parentheses first'), S(`${a + b}^${c} = ${correct}`, 'Then exponent')];
+            wSteps = [S(expr, 'Start'), S(`${b}^${c} = ${b ** c}`, 'Exponent before parentheses — wrong order', true), S(`${a}+${b ** c} = ${wrong}`, 'Then added')];
+        } else if (t === 11) { // a^b + c*d: exponent and multiplication first, then add
+            if (a ** b === a * b) return null;
+            expr = `${a}^${b}+${c}*${d}`; correct = a ** b + c * d; wrong = a * b + c * d;
+            cSteps = [S(expr, 'Start'), S(`${a}^${b} = ${a ** b}`, 'Exponent first'), S(`${c}*${d} = ${c * d}`, 'Then multiplication'), S(`${a ** b}+${c * d} = ${correct}`, 'Then add')];
+            wSteps = [S(expr, 'Start'), S(`${a}^${b} = ${a * b}`, 'Exponent treated as multiplication — wrong', true), S(`${c}*${d} = ${c * d}`, 'Then multiplied'), S(`${a * b}+${c * d} = ${wrong}`, 'Then added')];
+        } else return null;
+        if (correct === wrong) return null;
+        return {expr, correct, claimed: mutation === 'correct' ? correct : wrong, steps: mutation === 'correct' ? cSteps : wSteps, mutation};
+    }
+    // Sight words: pre-K animals. Each picture is the device's own emoji for the word, drawn small
+    // and blown up blocky (see drawPixelArt), so it reads as pixel art yet every child recognises it.
+    // Hand-typed character grids were tried first: at 14 x 10 they all came out as the same box face.
+    // To add a word, add a line here; a word that is not an animal needs sentences that fit it too.
+    const ANIMALS = [
+        {name: 'cat',  pic: '\u{1F408}'},   // cat, whole body
+        {name: 'dog',  pic: '\u{1F415}'},   // dog, whole body
+        {name: 'pig',  pic: '\u{1F416}'},   // pig, whole body
+        {name: 'hen',  pic: '\u{1F413}'},   // chicken, whole body
+        {name: 'duck', pic: '\u{1F986}'},
+        {name: 'cow',  pic: '\u{1F404}'},   // cow, whole body
+        {name: 'fish', pic: '\u{1F41F}'},
+        {name: 'bird', pic: '\u{1F426}'},
+    ];
+    const WORD_SENTENCES = ['The ___ sat on the floor.', 'I see a ___.', 'The ___ is on the floor.', 'Look at the ___.'];
+
+    // Draw one word's picture as pixel art: the emoji is drawn at PIC_SRC pixels into a small canvas, then
+    // copied up with smoothing off. The copy is done in device pixels, a whole number of them per block,
+    // so every block is the same size on a phone too. cx, cy: the centre, in panel pixels; size: panel pixels.
+    const PIC_SRC = 24, picCache = {};
+    function drawPixelArt(g, word, cx, cy, size) {
+        if (!word || !word.pic) return;
+        let src = picCache[word.name];
+        if (!src) {
+            src = document.createElement('canvas');
+            src.width = src.height = PIC_SRC;
+            const sg = src.getContext('2d');
+            sg.font = Math.round(PIC_SRC * 0.84) + 'px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+            sg.textAlign = 'center';
+            sg.textBaseline = 'middle';
+            sg.fillText(word.pic, PIC_SRC / 2, PIC_SRC / 2 + 1);
+            picCache[word.name] = src;
+        }
+        const block = Math.max(1, Math.round(size / PIC_SRC * s * dpr));
+        const side = block * PIC_SRC;
+        g.save();
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.imageSmoothingEnabled = false;
+        g.drawImage(src, Math.round((px + cx * s) * dpr - side / 2), Math.round((py + cy * s) * dpr - side / 2), side, side);
+        g.restore();
+    }
+
     function initGameData() {
-        grid = Array.from({length: GRID}, () => Array(GRID).fill(0));
-        addGrid = Array.from({length: GRID}, () => Array(GRID).fill(''));
+        const N = boardSize;   // 4 for all math modes, 2 for sight words
+        grid = Array.from({length: N}, () => Array(N).fill(0));
+        addGrid = Array.from({length: N}, () => Array(N).fill(''));
         primesEaten = 0;
         const effectiveMax = incrementalMode && (additionMode || subtractionMode) ? Math.min(40, 10 * (additionRound + 1)) : maxTarget;
         if (additionMode) {
@@ -133,12 +365,16 @@
                 const maxTargetRound = Math.min(40, 10 * (additionRound + 1));
                 targetNumber = irnd(minTarget, maxTargetRound);
                 const maxDigit = Math.max(9, maxTargetRound * 2);
-                for (let y = 0; y < GRID; ++y)
-                    for (let x = 0; x < GRID; ++x) addGrid[x][y] = `${irnd(1, maxDigit)}+${irnd(1, maxDigit)}`;
+                for (let y = 0; y < N; ++y)
+                    for (let x = 0; x < N; ++x) addGrid[x][y] = `${irnd(1, maxDigit)}+${irnd(1, maxDigit)}`;
+                const used = new Set();
                 let right = 0;
                 while (right < 10) {
-                    const a = irnd(1, maxDigit), b = targetNumber - a;
-                    if (b >= 1 && b <= maxDigit) { addGrid[irnd(0, GRID - 1)][irnd(0, GRID - 1)] = `${a}+${b}`; ++right; }
+                    const xPos = irnd(0, N - 1), yPos = irnd(0, N - 1), key = xPos + ',' + yPos;
+                    if (used.has(key)) continue;
+                    const a = irnd(1, targetNumber - 1), b = targetNumber - a;
+                    if (b < 1 || b > maxDigit) continue;
+                    addGrid[xPos][yPos] = `${a}+${b}`; used.add(key); ++right;
                 }
             } else {
                 if (additionRound === 0) {
@@ -147,12 +383,16 @@
                 targetNumber = irnd(6, Math.max(6, Math.min(18, effectiveMax)));
             }
                 const maxDigit = 9;
-            for (let y = 0; y < GRID; ++y)
-                for (let x = 0; x < GRID; ++x) addGrid[x][y] = `${irnd(1, maxDigit)}+${irnd(1, maxDigit)}`;
+            for (let y = 0; y < N; ++y)
+                for (let x = 0; x < N; ++x) addGrid[x][y] = `${irnd(1, maxDigit)}+${irnd(1, maxDigit)}`;
+            const used = new Set();
             let right = 0;
                 while (right < 10) {
-                const a = irnd(1, maxDigit), b = targetNumber - a;
-                if (b >= 1 && b <= maxDigit) { addGrid[irnd(0, GRID - 1)][irnd(0, GRID - 1)] = `${a}+${b}`; ++right; }
+                const xPos = irnd(0, N - 1), yPos = irnd(0, N - 1), key = xPos + ',' + yPos;
+                if (used.has(key)) continue;
+                const a = irnd(1, targetNumber - 1), b = targetNumber - a;
+                if (b < 1 || b > maxDigit) continue;
+                addGrid[xPos][yPos] = `${a}+${b}`; used.add(key); ++right;
                 }
             }
         } else if (subtractionMode) {
@@ -162,12 +402,16 @@
                 const maxTargetRound = Math.min(40, 10 * (additionRound + 1));
                 targetNumber = irnd(minTarget, maxTargetRound);
                 const maxDigit = Math.max(20, maxTargetRound * 2);
-            for (let y = 0; y < GRID; ++y)
-                for (let x = 0; x < GRID; ++x) addGrid[x][y] = `${irnd(1, maxDigit)}-${irnd(1, maxDigit)}`;
+            for (let y = 0; y < N; ++y)
+                for (let x = 0; x < N; ++x) addGrid[x][y] = `${irnd(1, maxDigit)}-${irnd(1, maxDigit)}`;
+            const used = new Set();
             let right = 0;
             while (right < 10) {
+                const xPos = irnd(0, N - 1), yPos = irnd(0, N - 1), key = xPos + ',' + yPos;
+                if (used.has(key)) continue;
                 const a = irnd(targetNumber + 1, maxDigit), b = a - targetNumber;
-                if (b >= 1 && b <= maxDigit) { addGrid[irnd(0, GRID - 1)][irnd(0, GRID - 1)] = `${a}-${b}`; ++right; }
+                if (b < 1 || b > maxDigit) continue;
+                addGrid[xPos][yPos] = `${a}-${b}`; used.add(key); ++right;
                 }
             } else {
                 if (additionRound === 0) {
@@ -176,36 +420,61 @@
                     targetNumber = irnd(6, Math.max(6, Math.min(18, effectiveMax)));
                 }
                 const maxDigit = 20;
-                for (let y = 0; y < GRID; ++y)
-                    for (let x = 0; x < GRID; ++x) addGrid[x][y] = `${irnd(1, maxDigit)}-${irnd(1, maxDigit)}`;
+                for (let y = 0; y < N; ++y)
+                    for (let x = 0; x < N; ++x) addGrid[x][y] = `${irnd(1, maxDigit)}-${irnd(1, maxDigit)}`;
+                const used = new Set();
                 let right = 0;
                 while (right < 10) {
+                    const xPos = irnd(0, N - 1), yPos = irnd(0, N - 1), key = xPos + ',' + yPos;
+                    if (used.has(key)) continue;
                     const a = irnd(targetNumber + 1, maxDigit), b = a - targetNumber;
-                    if (b >= 1 && b <= maxDigit) { addGrid[irnd(0, GRID - 1)][irnd(0, GRID - 1)] = `${a}-${b}`; ++right; }
+                    if (b < 1 || b > maxDigit) continue;
+                    addGrid[xPos][yPos] = `${a}-${b}`; used.add(key); ++right;
                 }
             }
         } else if (algebraMode) {
             targetNumber = 0;
-            algebraGrid = Array.from({length: GRID}, () => Array(GRID).fill(null));
+            algebraGrid = Array.from({length: N}, () => Array(N).fill(null));
+            // Incremental: round 0 is ax + b = c, round 1 adds a(x + b) = c, round 2+ adds ax + b = dx + e.
+            // Without Incremental, only the first form, with slightly larger numbers each round.
+            const algebraTier = incrementalMode ? Math.min(2, additionRound) : 0;
             const aMax = additionRound === 0 ? 4 : additionRound === 1 ? 5 : 6;
             const xMax = additionRound === 0 ? 6 : additionRound === 1 ? 9 : 10;
             const bMin = additionRound === 0 ? -3 : -5;
             const bMax = additionRound === 0 ? 5 : 6;
             const makeCell = (mutation) => {
                 for (let tries = 0; tries < 20; ++tries) {
+                    if (algebraTier === 0) {
                     const a = irnd(2, aMax);
                     const x = irnd(2, xMax);
                     let b = irnd(bMin, bMax);
                     if (b === 0) b = 1;
                     const p = makeAlgebraProblem(a, x, b, mutation);
                     if (p) return p;
+                    } else if (algebraTier === 1) {
+                        const a = irnd(2, 5);
+                        const x = irnd(2, 9);
+                        let b = irnd(-4, 6);
+                        if (b === 0) b = 1;
+                        const p = makeAlgebraTier1(a, x, b, mutation);
+                        if (p) return p;
+                    } else {
+                        const a = irnd(4, 6);
+                        const d = irnd(2, 3);
+                        if (a <= d) continue;
+                        const x = irnd(2, 9);
+                        let b = irnd(-4, 6);
+                        if (b === 0) b = 1;
+                        const p = makeAlgebraTier2(a, d, x, b, mutation);
+                        if (p) return p;
+                    }
                 }
                 return null;
             };
             const used = new Set();
             let placed = 0;
             while (placed < 10) {
-                const xPos = irnd(0, GRID - 1), yPos = irnd(0, GRID - 1);
+                const xPos = irnd(0, N - 1), yPos = irnd(0, N - 1);
                 const key = xPos + ',' + yPos;
                 if (used.has(key)) continue;
                 const p = makeCell('correct');
@@ -214,19 +483,104 @@
                 used.add(key);
                 placed++;
             }
-            const wrongMutations = ['forgotDivide', 'signFlip', 'forgotB', 'offByOne'];
-            for (let y = 0; y < GRID; ++y)
-                for (let x = 0; x < GRID; ++x) {
+            const wrongMutations = algebraTier === 0 ? ['forgotDivide', 'signFlip', 'forgotB', 'offByOne']
+                : algebraTier === 1 ? ['forgotDistribute', 'signFlip', 'forgotDivide', 'offByOne']
+                : ['forgotDx', 'forgotCombine', 'signFlip', 'forgotDivide', 'offByOne'];
+            for (let y = 0; y < N; ++y)
+                for (let x = 0; x < N; ++x) {
                     if (algebraGrid[x][y]) continue;
                     let p = null;
                     for (let tries = 0; tries < 20 && !p; ++tries)
                         p = makeCell(wrongMutations[irnd(0, wrongMutations.length - 1)]);
                     if (p) algebraGrid[x][y] = p;
             }
+        } else if (ooMode) {
+            targetNumber = 0;
+            ooGrid = Array.from({length: N}, () => Array(N).fill(null));
+            // Incremental tiers are exclusive, not cumulative: round 0 is basic 3-term (0-3),
+            // round 1 is 4-term and simple exponents only (4-6, 8-9), round 2+ is division and
+            // exponents only (7-11). Without Incremental, stay on tier 0.
+            const ooTier = incrementalMode ? Math.min(2, additionRound) : 0;
+            const templates = ooTier === 0 ? [0, 1, 2, 3] : ooTier === 1 ? [4, 5, 6, 8, 9] : [7, 8, 9, 10, 11];
+            // Cycle through the tier's templates in order, so every board gets each one
+            // about equally (16 cells / 5 templates). Random picks let one template
+            // crowd out the rest, so a round 3 board could look like round 1.
+            let templateIdx = 0;
+            const makeCell = (mutation) => {
+                // Take the next template in the cycle, then retry only its parameters.
+                const t = templates[(templateIdx++) % templates.length];
+                for (let tries = 0; tries < 30; ++tries) {
+                    let a, b, c, d;
+                    if (t === 8) { a = irnd(2, 3); b = irnd(2, 3); c = irnd(2, 9); d = 2; }
+                    else if (t === 9) { a = irnd(2, 9); b = irnd(2, 3); c = irnd(2, 3); d = 2; }
+                    else if (t === 10) { a = irnd(2, 4); b = irnd(2, 4); c = irnd(2, 3); d = 2; }
+                    else if (t === 11) { a = irnd(2, 3); b = irnd(2, 3); c = irnd(2, 4); d = irnd(2, 4); }
+                    else if (t === 7) { c = irnd(2, 4); b = c * irnd(2, 4); a = irnd(2, 9); d = 2; } // b divisible by c by construction
+                    else if (t === 1) { b = irnd(2, 9); c = irnd(2, 4); a = b * c + irnd(1, 9); d = 2; } // a > b*c by construction
+                    else if (t === 3) { b = irnd(2, 9); a = b + irnd(1, 9); c = irnd(2, 4); d = 2; } // a > b by construction
+                    else { a = irnd(2, 9); b = irnd(2, 9); c = irnd(2, 4); d = irnd(2, 9); }
+                    const p = makeOOProblem(t, a, b, c, d, mutation);
+                    if (p) return p;
+                }
+                return null;
+            };
+            const used = new Set();
+            let placed = 0;
+            while (placed < 10) {
+                const xPos = irnd(0, N - 1), yPos = irnd(0, N - 1);
+                const key = xPos + ',' + yPos;
+                if (used.has(key)) continue;
+                const p = makeCell('correct');
+                if (!p) continue;
+                ooGrid[xPos][yPos] = p;
+                used.add(key);
+                placed++;
+            }
+            for (let y = 0; y < N; ++y)
+                for (let x = 0; x < N; ++x) {
+                    if (ooGrid[x][y]) continue;
+                    let p = null;
+                    for (let tries = 0; tries < 20 && !p; ++tries) p = makeCell('wrong');
+                    if (p) ooGrid[x][y] = p;
+                }
+        } else if (wordMode) {
+            // 2 x 2 board: one correct word and three wrong words fill every cell.
+            wordGrid = Array.from({length: 2}, () => Array(2).fill(''));
+            const target = ANIMALS[irnd(0, ANIMALS.length - 1)];
+            wordTarget = target;
+            wordCorrectWord = target.name;
+            wordSentence = WORD_SENTENCES[irnd(0, WORD_SENTENCES.length - 1)].replace('___', '___');
+            const others = ANIMALS.filter(a => a.name !== target.name);
+            for (let i = others.length - 1; i > 0; --i) { const j = irnd(0, i); [others[i], others[j]] = [others[j], others[i]]; }
+            const words = [target.name, others[0].name, others[1].name, others[2].name];
+            const spots = new Set();
+            for (const w of words) {
+                let xPos, yPos, key;
+                do { xPos = irnd(0, 1); yPos = irnd(0, 1); key = xPos + ',' + yPos; } while (spots.has(key));
+                spots.add(key);
+                wordGrid[xPos][yPos] = w;
+            }
         } else {
+            // 4x4 has only 16 cells, so random 2-100 would rarely hold ten primes.
+            // Fill with composites first, then guarantee ten distinct primes.
             targetNumber = 42;
-            for (let y = 0; y < GRID; ++y)
-                for (let x = 0; x < GRID; ++x) grid[x][y] = irnd(2, 100);
+            const primePool = [];
+            for (let n = 2; n <= 100; ++n) if (isPrime(n)) primePool.push(n);
+            for (let y = 0; y < N; ++y)
+                for (let x = 0; x < N; ++x) {
+                    let n = irnd(2, 100);
+                    while (isPrime(n)) n = irnd(2, 100);
+                    grid[x][y] = n;
+                }
+            const used = new Set(), usedVals = new Set();
+            let placed = 0;
+            while (placed < 10) {
+                const xPos = irnd(0, N - 1), yPos = irnd(0, N - 1), key = xPos + ',' + yPos;
+                if (used.has(key)) continue;
+                const p = primePool[irnd(0, primePool.length - 1)];
+                if (usedVals.has(p)) continue;
+                grid[xPos][yPos] = p; used.add(key); usedVals.add(p); ++placed;
+            }
         }
         ++boardVersion;
     }
@@ -235,9 +589,12 @@
         additionMode = mode === 'addition';
         subtractionMode = mode === 'subtraction';
         algebraMode = mode === 'algebra';
+        ooMode = mode === 'order';
+        wordMode = mode === 'sight';
+        boardSize = wordMode ? 2 : 4;
         score = 0; shownScore = 0; lives = 3; streak = 0; primesEaten = 0; additionRound = 0;
         lastEatenNumber = 0; lastEatenExpr = '';
-        mx = 3; my = 3; dir = 0; eatDir = 0; eat = null; paused = false;
+        mx = Math.floor(boardSize / 2); my = Math.floor(boardSize / 2); dir = 0; eatDir = 0; eat = null; paused = false;
         workOverlay = null; pendingGameOver = false;
         initGameData();
         state = 'game';
@@ -270,7 +627,7 @@
         streak++;
         Sound.play(`munch_${irnd(1, 3)}`);
         if (primesEaten >= 10) {             // ten right ones: a fresh board, with a fanfare
-            if (additionMode || subtractionMode || algebraMode) additionRound++;
+            if (additionMode || subtractionMode || algebraMode || ooMode) additionRound++;
             initGameData();
             Sound.play('round_clear');
             if (additionMode || subtractionMode) playLater('new_target', 1700);
@@ -311,7 +668,28 @@
             problem = algebraGrid[mx][my];
             if (!problem) return;
         }
+        if (ooMode) {
+            problem = ooGrid[mx][my];
+            if (!problem) return;
+        }
+        if (wordMode) {
+            const w = wordGrid[mx][my];
+            if (!w) return;
+            eatDir = dir;
+            const right = w === wordCorrectWord;
+            lastEatenExpr = w;
+            wordGrid[mx][my] = '';
+            ++boardVersion;
+            startEatAnim(w, right);
+            if (right) {
+                score += 10; streak++; Sound.play('munch_1');
+                initGameData(); // one correct word: next sentence
+            } else wrongBite();
+            checkGameOver();
+            return;
+        }
         const text = algebraMode ? `${problem.eq} x=${problem.claimedX}`
+            : ooMode ? `${problem.expr} = ${problem.claimed}`
             : additionMode || subtractionMode ? addGrid[mx][my] : (grid[mx][my] ? String(grid[mx][my]) : '');
         if (!text) return;
         eatDir = dir;
@@ -321,6 +699,11 @@
             lastEatenExpr = `${problem.eq} → x = ${problem.claimedX}`;
             right = problem.claimedX === problem.correctX;
             algebraGrid[mx][my] = null;
+        } else if (ooMode) {
+            lastEatenNumber = problem.claimed;
+            lastEatenExpr = `${problem.expr} = ${problem.claimed}`;
+            right = problem.claimed === problem.correct;
+            ooGrid[mx][my] = null;
         } else if (additionMode) {
             const [a, b] = text.split('+').map(Number);
             lastEatenNumber = targetNumber;
@@ -343,7 +726,7 @@
         startEatAnim(text, right);
         if (right) rightBite();
         else wrongBite();
-        if (algebraMode) {
+        if ((algebraMode || ooMode) && !right) {
             workOverlay = {problem, right};
             if (lives <= 0) pendingGameOver = true;
         } else checkGameOver();
@@ -352,7 +735,8 @@
     function move(d, repeat) {
         const dx = [0, 0, -1, 1][d], dy = [-1, 1, 0, 0][d];
         const nx = mx + dx, ny = my + dy;
-        if (nx < 0 || ny < 0 || nx >= GRID || ny >= GRID) {
+        const lim = boardSize;
+        if (nx < 0 || ny < 0 || nx >= lim || ny >= lim) {
             if (!repeat) Sound.play('bump');           // walked into the edge of the board
             return;
         }
@@ -509,7 +893,74 @@
     }
 
     // ------------------------------------------------------------------ drawing helpers (panel coordinates)
+    // Exponents: never use Unicode superscripts (¹²³) — phones render them inconsistently.
+    // Write them as ^2, ^10, or ^{10} in the string; drawMathText draws the exponent
+    // as smaller text raised above the baseline, in the same font, so it is reliable everywhere.
+    function parseMathSegments(text) {
+        const segs = [];
+        let i = 0, buf = '';
+        const flush = () => { if (buf) { segs.push({text: buf, sup: false}); buf = ''; } };
+        while (i < text.length) {
+            if (text[i] === '^' && i + 1 < text.length) {
+                if (text[i + 1] === '{') {
+                    const end = text.indexOf('}', i + 2);
+                    if (end > i + 2) { flush(); segs.push({text: text.slice(i + 2, end), sup: true}); i = end + 1; continue; }
+                } else if (/[-0-9]/.test(text[i + 1])) {
+                    let j = i + 1;
+                    if (text[j] === '-') j++;
+                    while (j < text.length && /[0-9]/.test(text[j])) j++;
+                    if (j > i + 1) { flush(); segs.push({text: text.slice(i + 1, j), sup: true}); i = j; continue; }
+                }
+                buf += '^'; i++; continue;   // lone ^ stays as normal text
+            }
+            buf += text[i]; i++;
+        }
+        flush();
+        return segs;
+    }
+    function fontWithSize(font, px) {
+        return font.replace(/(\d+(?:\.\d+)?)px/, px + 'px');
+    }
+    // Draw text with ^ exponents as raised, smaller segments. x, y are panel pixels;
+    // align is 'left', 'center' or 'right' for the whole string, not each segment.
+    function drawMathText(g, text, x, y, font, align = 'center', core = 'rgb(215,250,255)', glow = 'rgba(80,220,255,0.24)') {
+        const segs = parseMathSegments(text);
+        const m = /(\d+(?:\.\d+)?)px/.exec(font);
+        const basePx = m ? parseFloat(m[1]) : 16;
+        const supPx = Math.max(8, Math.round(basePx * 0.65));
+        const supFont = fontWithSize(font, supPx);
+        const supLift = basePx * 0.45;   // panel px above the baseline
+        const widths = segs.map(seg => { g.font = seg.sup ? supFont : font; return g.measureText(seg.text).width; });
+        const total = widths.reduce((a, b) => a + b, 0);
+        const startX = align === 'left' ? x : align === 'right' ? x - total : x - total / 2;
+        let cursor = startX;
+        g.textAlign = 'left';
+        g.textBaseline = 'middle';
+        const drawSeg = (seg, w, stroke) => {
+            g.font = seg.sup ? supFont : font;
+            const yy = seg.sup ? y - supLift : y;
+            if (stroke) g.strokeText(seg.text, cursor, yy);
+            else { g.fillStyle = core; g.fillText(seg.text, cursor, yy); }
+            cursor += w;
+        };
+        if (basePx * s < 13) {   // small text: no glow, draw once
+            for (let i = 0; i < segs.length; ++i) drawSeg(segs[i], widths[i], false);
+            return;
+        }
+        g.save();
+        g.strokeStyle = glow;
+        g.lineJoin = 'round';
+        g.lineWidth = 2.5 / Math.max(s, 0.1);    // 2.5 CSS px, any scale
+        for (let i = 0; i < segs.length; ++i) drawSeg(segs[i], widths[i], true);
+        g.restore();
+        cursor = startX;
+        for (let i = 0; i < segs.length; ++i) drawSeg(segs[i], widths[i], false);
+    }
     function holoText(g, text, x, y, font, align = 'center', core = 'rgb(215,250,255)', glow = 'rgba(80,220,255,0.24)') {
+        if (text.includes('^') && parseMathSegments(text).some(seg => seg.sup)) {
+            drawMathText(g, text, x, y, font, align, core, glow);
+            return;
+        }
         g.font = font;
         g.textAlign = align;
         g.textBaseline = 'middle';
@@ -530,6 +981,28 @@
         g.restore();
         g.fillStyle = core;
         g.fillText(text, x, y);
+    }
+
+    // Largest bold font from startPx down to minPx that fits maxWidth panel px.
+    // The 4x4 cells are 150px, but the font stays small on purpose: long equations
+    // shrink to fit instead of being drawn at a size that overflows the box.
+    function fitFontForText(g, text, maxWidth, startPx, minPx) {
+        for (let px = startPx; px >= minPx; --px) {
+            let width = 0;
+            if (text.includes('^')) {
+                const segs = parseMathSegments(text);
+                const supPx = Math.max(8, Math.round(px * 0.65));
+                for (const seg of segs) {
+                    g.font = seg.sup ? `bold ${supPx}px Arial, sans-serif` : `bold ${px}px Arial, sans-serif`;
+                    width += g.measureText(seg.text).width;
+                }
+            } else {
+                g.font = `bold ${px}px Arial, sans-serif`;
+                width = g.measureText(text).width;
+            }
+            if (width <= maxWidth) return `bold ${px}px Arial, sans-serif`;
+        }
+        return `bold ${minPx}px Arial, sans-serif`;
     }
 
     // The steel deck: 50 px plates, rivets, scuffs. Its seams fall where the pad's outside do (the panel's edge sits
@@ -624,7 +1097,9 @@
                 if (document.fullscreenEnabled) list.push(b('full', document.fullscreenElement ? 'Exit Full Screen' : 'Full Screen', 628));
                 return list;
             }
-            case 'mode': return [b('prime', 'Prime Numbers', 430), b('addition', 'Addition', 496), b('subtraction', 'Subtraction', 562), b('algebra', 'Linear Equations', 628), b('back', 'Back', 694)];
+            case 'mode': return [b('math', 'Math', 430), b('words', 'Words / Letters', 496), b('back', 'Back', 562)];
+            case 'math': return [b('addition', 'Addition', 430), b('subtraction', 'Subtraction', 490), b('prime', 'Prime Numbers', 550), b('algebra', 'Linear Equations', 610), b('order', 'Order of Operations', 670), b('back', 'Back', 730)];
+            case 'words': return [b('sight', 'Sight Words', 430), b('back', 'Back', 496)];
             case 'settings': return [b('minus', '\u2212', 360, 170, 80, 64), b('plus', '+', 360, 390, 80, 64), b('inc', 'Incremental', 460, 280, 200, 64), b('back', 'Back', 700)];
             case 'scores': return [b('back', 'Back', 740)];
             case 'over': return nameOpen() ? [] : [b('menu', 'Menu', 750)];
@@ -640,11 +1115,18 @@
             case 'settings': state = 'settings'; break;
             case 'scores': state = 'scores'; break;
             case 'full': toggleFullscreen(); break;
+            case 'math': state = 'math'; break;
+            case 'words': state = 'words'; break;
             case 'prime': startGame('prime'); break;
             case 'addition': startGame('addition'); break;
             case 'subtraction': startGame('subtraction'); break;
             case 'algebra': startGame('algebra'); break;
-            case 'back': if (state === 'mode' || state === 'settings' || state === 'scores') { state = 'menu'; Sound.play('back'); } break;
+            case 'order': startGame('order'); break;
+            case 'sight': startGame('sight'); break;
+            case 'back':
+                if (state === 'math' || state === 'words') { state = 'mode'; Sound.play('back'); }
+                else if (state === 'mode' || state === 'settings' || state === 'scores') { state = 'menu'; Sound.play('back'); }
+                break;
             case 'minus': maxTarget = Math.max(5, maxTarget - 1); localStorage.setItem('mm_maxTarget', maxTarget); break;
             case 'plus': maxTarget = Math.min(20, maxTarget + 1); localStorage.setItem('mm_maxTarget', maxTarget); break;
             case 'inc': incrementalMode = !incrementalMode; localStorage.setItem('mm_incremental', incrementalMode); break;
@@ -702,6 +1184,14 @@
         } else if (state === 'mode') {
             drawTitle(g, 90, 210);
             holoText(g, 'Choose a game', PW / 2, 380, 'bold 24px Arial, sans-serif');
+        } else if (state === 'math') {
+            drawTitle(g, 90, 210);
+            holoText(g, 'Math Games', PW / 2, 380, 'bold 24px Arial, sans-serif');
+            holoText(g, 'Easiest to hardest', PW / 2, 410, '14px Arial, sans-serif', 'center', 'rgb(170,215,230)');
+        } else if (state === 'words') {
+            drawTitle(g, 90, 210);
+            holoText(g, 'Words / Letters', PW / 2, 380, 'bold 24px Arial, sans-serif');
+            holoText(g, 'Pre-k sight words', PW / 2, 410, '14px Arial, sans-serif', 'center', 'rgb(170,215,230)');
         } else if (state === 'settings') {
             holoText(g, 'Settings', PW / 2, 120, 'bold 32px Arial, sans-serif');
             holoText(g, 'Max Target Number', PW / 2, 220, 'bold 22px Arial, sans-serif');
@@ -710,7 +1200,7 @@
             if (maxTarget > 18) holoText(g, '(two digits make 18 at most, so above 18 plays as 18)', PW / 2, 370, '14px Arial, sans-serif', 'center', 'rgb(170,215,230)');
             holoText(g, 'Incremental Mode', PW / 2, 540, 'bold 22px Arial, sans-serif');
             holoText(g, incrementalMode ? 'ON' : 'OFF', PW / 2, 600, 'bold 36px Arial, sans-serif', 'center', incrementalMode ? 'rgb(120,255,120)' : 'rgb(255,170,120)');
-            holoText(g, incrementalMode ? 'Targets grow each round, max target ignored' : 'Use fixed Max Target Number', PW / 2, 640, '16px Arial, sans-serif', 'center', 'rgb(170,215,230)');
+            holoText(g, incrementalMode ? 'Targets and difficulty grow each round, max target ignored' : 'Use fixed Max Target Number', PW / 2, 640, '16px Arial, sans-serif', 'center', 'rgb(170,215,230)');
         } else if (state === 'scores') {
             holoText(g, 'Top 10 High Scores', PW / 2, 80, 'bold 30px Arial, sans-serif');
             for (let i = 0; i < 10; ++i) {
@@ -744,7 +1234,7 @@
         roundRect(g, x, y, w, h, 14); g.fill();
         g.lineWidth = 2; g.strokeStyle = 'rgb(80,220,255)'; g.stroke();
         holoText(g, right ? 'Correct bite!' : 'Wrong bite!', PW / 2, y + 45, 'bold 32px Arial, sans-serif', 'center', right ? 'rgb(120,255,120)' : 'rgb(255,120,120)');
-        holoText(g, problem.eq, PW / 2, y + 100, 'bold 28px Arial, sans-serif');
+        holoText(g, ooMode ? `${problem.expr} = ${problem.claimed}` : problem.eq, PW / 2, y + 100, 'bold 28px Arial, sans-serif');
         let sy = y + 160;
         problem.steps.forEach((step, i) => {
             if (step.bad) {
@@ -755,23 +1245,120 @@
             holoText(g, step.note, x + 50, sy + 28, '15px Arial, sans-serif', 'left', step.bad ? 'rgb(255,140,140)' : 'rgb(170,215,230)');
             sy += 62;
         });
-        const verdict = right ? `x = ${problem.correctX} — correct.` : `Correct answer: x = ${problem.correctX}. You ate x = ${problem.claimedX}.`;
+        const verdict = ooMode
+            ? (right ? `Answer: ${problem.correct} — correct.` : `Correct answer: ${problem.correct}. You ate ${problem.claimed}.`)
+            : (right ? `x = ${problem.correctX} — correct.` : `Correct answer: x = ${problem.correctX}. You ate x = ${problem.claimedX}.`);
         holoText(g, verdict, PW / 2, y + 410, 'bold 20px Arial, sans-serif', 'center', right ? 'rgb(120,255,120)' : 'rgb(255,240,170)');
         const hint = touch ? 'Tap to continue' : 'Press any key to continue';
         const a = 0.55 + 0.45 * Math.sin(t * 3);
         holoText(g, hint, PW / 2, y + 470, 'bold 18px Arial, sans-serif', 'center', `rgba(215,250,255,${a})`);
     }
 
+    // Sight Words: 2 x 2 board, sentence with a blank, pixel-art target above it.
+    function drawWordBoard(g, t) {
+        const GXW = 50, GY = 285, CW = 270;
+        if (!boardPix || boardPixVersion !== boardVersion) {
+            const [c, d] = panelCanvas(PW, PH);
+            d.fillStyle = 'rgb(12,14,20)';
+            d.fillRect(GXW - 6, GY - 6, 2 * CW + 12, 2 * CW + 12);
+            for (let y = 0; y < 2; ++y)
+                for (let x = 0; x < 2; ++x) {
+                    const l = GXW + x * CW + 3, tp = GY + y * CW + 3, w = CW - 6;
+                    d.fillStyle = 'rgb(24,27,36)';
+                    d.fillRect(l, tp, w, w);
+                    d.lineWidth = 2;
+                    d.strokeStyle = 'rgb(62,68,84)';
+                    d.beginPath(); d.moveTo(l, tp + w); d.lineTo(l, tp); d.lineTo(l + w, tp); d.stroke();
+                    d.strokeStyle = 'rgb(10,11,16)';
+                    d.beginPath(); d.moveTo(l + w, tp); d.lineTo(l + w, tp + w); d.lineTo(l, tp + w); d.stroke();
+                    if (wordGrid[x][y]) holoText(d, wordGrid[x][y], GXW + x * CW + CW / 2, GY + y * CW + CW / 2 + 1, 'bold 34px Arial, sans-serif');
+                }
+            boardPix = c;
+            boardPixVersion = boardVersion;
+        }
+        blit(g, boardPix);
+        holoText(g, `Score: ${shownScore}`, 20, 28, 'bold 21px Arial, sans-serif', 'left');
+        holoText(g, `High: ${highScore()}`, PW - 20, 28, 'bold 21px Arial, sans-serif', 'right');
+        for (let i = 0; i < 3; ++i) {
+            const lx = 20 + i * 30, ly = 52;
+            if (i < lives) {
+                g.fillStyle = 'rgba(255,70,110,0.27)';
+                roundRect(g, lx - 4, ly - 4, 28, 28, 6); g.fill();
+                g.fillStyle = 'rgb(255,80,120)';
+                roundRect(g, lx, ly, 20, 20, 3); g.fill();
+            } else {
+                g.fillStyle = 'rgb(20,22,30)';
+                roundRect(g, lx, ly, 20, 20, 3); g.fill();
+                g.strokeStyle = 'rgb(90,96,112)'; g.lineWidth = 1.5; g.stroke();
+            }
+        }
+        holoText(g, touch ? 'Move with the pad, Eat to eat.' : 'Move with arrows, Space to eat, P to pause.', PW / 2, 94, '14px Arial, sans-serif', 'center', 'rgb(170,215,230)');
+        // sentence with the blank, then the pixel-art target
+        const shown = wordSentence.replace('___', '_____');
+        holoText(g, shown, PW / 2, 130, 'bold 26px Arial, sans-serif', 'center', 'rgb(255,240,170)');
+        if (wordTarget) drawPixelArt(g, wordTarget, PW / 2, 205, 96);
+        holoText(g, 'Eat the word that fits the picture!', PW / 2, 260, '14px Arial, sans-serif', 'center', 'rgb(170,215,230)');
+        const age = eat ? now() - eat.start : EAT_ANIM_S;
+        const animOn = eat && age < EAT_ANIM_S;
+        const mouthOpen = animOn && age < 0.25;
+        let sx = 1, sy = 1;
+        if (animOn && age < 0.4) {
+            const wob = Math.cos(2 * Math.PI * age / 0.3) * Math.exp(-age / 0.12);
+            sy = 1 - 0.22 * wob; sx = 1 + 0.15 * wob;
+        }
+        const d = mouthOpen ? eatDir : dir;
+        const name = ['up', 'down', 'left', 'right'][d] + (mouthOpen && d !== 0 ? '_open' : '');
+        const pic = img[name], size = CW - 4;
+        const mxp = GXW + mx * CW + 2, myp = GY + my * CW + 2;
+        if (pic && pic.naturalWidth) g.drawImage(pic, mxp + size * (1 - sx) / 2, myp + size * (1 - sy), size * sx, size * sy);
+        if (wordGrid[mx] && wordGrid[mx][my]) {
+            g.font = 'bold 34px Arial, sans-serif';
+            g.textAlign = 'center';
+            g.textBaseline = 'middle';
+            g.fillStyle = '#000';
+            g.fillText(wordGrid[mx][my], GXW + mx * CW + CW / 2, GY + my * CW + CW / 2 + 1);
+        }
+        if (animOn) {
+            const grav = 7;
+            const fade = age < 0.35 ? 1 : Math.max(0, 1 - (age - 0.35) / (EAT_ANIM_S - 0.35));
+            const cx = GXW + eat.cellX * CW, cy = GY + eat.cellY * CW;
+            g.globalAlpha = fade;
+            for (const c of eat.crumbs) {
+                const x = c.x + c.vx * age, y = c.y + c.vy * age + 0.5 * grav * age * age, sz = c.size * CW;
+                g.fillStyle = c.col;
+                g.fillRect(cx + x * CW - sz / 2, cy + y * CW - sz / 2, sz, sz);
+            }
+            if (eat.spat) {
+                g.save();
+                g.translate(cx + (0.5 + eat.spatVx * age) * CW, cy + (0.4 - 1.8 * age + 0.5 * grav * age * age) * CW);
+                g.rotate(eat.spatVx * 400 * age * Math.PI / 180);
+                g.font = 'bold 20px Arial, sans-serif';
+                g.textAlign = 'center'; g.textBaseline = 'middle';
+                g.fillStyle = 'rgb(255,90,90)';
+                g.fillText(eat.spat, 0, 0);
+                g.restore();
+            }
+            g.globalAlpha = 1;
+        }
+        if (paused) {
+            g.fillStyle = 'rgba(0,0,0,0.63)';
+            g.fillRect(0, 0, PW, PH);
+            holoText(g, 'PAUSED', PW / 2, 320, 'bold 52px Arial, sans-serif');
+        }
+    }
+
     // The board: dark plates set into the deck with glowing seams, the HUD lit up, the muncher, the eating animation
     function drawBoard(g, t) {
+        if (wordMode) { drawWordBoard(g, t); return; }
+        const cell = 600 / boardSize;   // board always fills 600px: 150px at 4x4
         if (!boardPix || boardPixVersion !== boardVersion) {     // plates and numbers: drawn again only when they change
             const [c, d] = panelCanvas(PW, PH);
-            const gw = GRID * CELL;
+            const gw = boardSize * cell;
             d.fillStyle = 'rgb(12,14,20)';
             d.fillRect(GX - 6, GY - 6, gw + 12, gw + 12);
-            for (let y = 0; y < GRID; ++y)
-                for (let x = 0; x < GRID; ++x) {
-                    const l = GX + x * CELL + 3, tp = GY + y * CELL + 3, w = CELL - 6;
+            for (let y = 0; y < boardSize; ++y)
+                for (let x = 0; x < boardSize; ++x) {
+                    const l = GX + x * cell + 3, tp = GY + y * cell + 3, w = cell - 6;
                     d.fillStyle = 'rgb(24,27,36)';
                     d.fillRect(l, tp, w, w);
                     d.lineWidth = 2;
@@ -782,31 +1369,37 @@
                     d.fillStyle = 'rgb(70,76,92)';
                     for (const [rx, ry] of [[6, 6], [w - 6, 6], [6, w - 6], [w - 6, w - 6]]) d.fillRect(l + rx - 1, tp + ry - 1, 2, 2);
                 }
-            for (let y = 0; y < GRID; ++y)
-                for (let x = 0; x < GRID; ++x) {
+            for (let y = 0; y < boardSize; ++y)
+                for (let x = 0; x < boardSize; ++x) {
                     if (algebraMode) {
                         const p = algebraGrid[x][y];
                         if (p) {
-                            holoText(d, p.eq, GX + x * CELL + CELL / 2, GY + y * CELL + CELL / 2 - 13, 'bold 16px Arial, sans-serif');
-                            holoText(d, `x = ${p.claimedX}`, GX + x * CELL + CELL / 2, GY + y * CELL + CELL / 2 + 13, 'bold 16px Arial, sans-serif');
+                            holoText(d, p.eq, GX + x * cell + cell / 2, GY + y * cell + cell / 2 - 20, fitFontForText(d, p.eq, cell - 12, 18, 10));
+                            holoText(d, `x = ${p.claimedX}`, GX + x * cell + cell / 2, GY + y * cell + cell / 2 + 20, fitFontForText(d, `x = ${p.claimedX}`, cell - 12, 18, 10));
+                        }
+                    } else if (ooMode) {
+                        const p = ooGrid[x][y];
+                        if (p) {
+                            holoText(d, p.expr, GX + x * cell + cell / 2, GY + y * cell + cell / 2 - 20, fitFontForText(d, p.expr, cell - 12, 18, 10));
+                            holoText(d, `= ${p.claimed}`, GX + x * cell + cell / 2, GY + y * cell + cell / 2 + 20, fitFontForText(d, `= ${p.claimed}`, cell - 12, 18, 10));
                         }
                     } else {
                     const text = (additionMode || subtractionMode) ? addGrid[x][y] : (grid[x][y] ? String(grid[x][y]) : '');
-                    if (text) holoText(d, text, GX + x * CELL + CELL / 2, GY + y * CELL + CELL / 2 + 1, 'bold 21px Arial, sans-serif');
+                    if (text) holoText(d, text, GX + x * cell + cell / 2, GY + y * cell + cell / 2 + 1, fitFontForText(d, text, cell - 12, 18, 10));
                     }
                 }
             boardPix = c;
             boardPixVersion = boardVersion;
         }
         blit(g, boardPix);
-        const gw = GRID * CELL, pulse = 0.75 + 0.25 * Math.sin(t * 1.8);
+        const gw = boardSize * cell, pulse = 0.75 + 0.25 * Math.sin(t * 1.8);
         for (const [w, a] of [[4, 60], [1.5, 170]]) {
             g.strokeStyle = `rgba(80,220,255,${a * pulse / 255})`;
             g.lineWidth = w;
             g.beginPath();
-            for (let i = 0; i <= GRID; ++i) {
-                g.moveTo(GX + i * CELL, GY); g.lineTo(GX + i * CELL, GY + gw);
-                g.moveTo(GX, GY + i * CELL); g.lineTo(GX + gw, GY + i * CELL);
+            for (let i = 0; i <= boardSize; ++i) {
+                g.moveTo(GX + i * cell, GY); g.lineTo(GX + i * cell, GY + gw);
+                g.moveTo(GX, GY + i * cell); g.lineTo(GX + gw, GY + i * cell);
             }
             g.stroke();
         }
@@ -815,6 +1408,13 @@
         holoText(g, `Score: ${shownScore}`, 20, 28, 'bold 21px Arial, sans-serif', 'left');
         holoText(g, `High: ${highScore()}`, PW - 20, 28, 'bold 21px Arial, sans-serif', 'right');
         if (additionMode || subtractionMode) holoText(g, `Target: ${targetNumber}`, PW / 2, 28, 'bold 25px Arial, sans-serif', 'center', 'rgb(255,240,170)', 'rgba(255,190,60,0.24)');
+        else if (ooMode || algebraMode) {
+            const tier = incrementalMode ? Math.min(2, additionRound) : 0;
+            const tierName = ooMode
+                ? (tier === 0 ? 'Basic' : tier === 1 ? '4-Term & Exponents' : 'Division & Exponents')
+                : (tier === 0 ? 'Basic' : tier === 1 ? 'Parentheses' : 'Both Sides');
+            holoText(g, `Round: ${additionRound + 1} — ${tierName}`, PW / 2, 94, 'bold 20px Arial, sans-serif', 'center', 'rgb(255,240,170)', 'rgba(255,190,60,0.24)');
+        }
         for (let i = 0; i < 3; ++i) {                          // lives: lit pink-red, spent ones dark
             const lx = 20 + i * 30, ly = 52;
             if (i < lives) {
@@ -829,8 +1429,8 @@
             }
         }
         const how = touch ? 'Move with the pad, Eat to eat.' : 'Move with arrows, Space to eat, P to pause.';
-        holoText(g, `${how} ${additionMode ? 'Find sums that make the Target!' : subtractionMode ? 'Find differences that make the Target!' : algebraMode ? 'Eat equations solved correctly!' : 'Eat prime numbers!'}`, PW / 2, 94, '14px Arial, sans-serif', 'center', 'rgb(170,215,230)');
-        if (additionMode || subtractionMode || algebraMode) {
+        holoText(g, `${how} ${additionMode ? 'Find sums that make the Target!' : subtractionMode ? 'Find differences that make the Target!' : algebraMode ? 'Eat equations solved correctly!' : ooMode ? 'Eat expressions worked correctly!' : 'Eat prime numbers!'}`, PW / 2, 112, '14px Arial, sans-serif', 'center', 'rgb(170,215,230)');
+        if (additionMode || subtractionMode || algebraMode || ooMode) {
             if (lastEatenExpr) holoText(g, lastEatenExpr, PW / 2, 760, 'bold 22px Arial, sans-serif');
         } else if (lastEatenNumber) {                          // the factors of what was just eaten, in columns
             const lines = [];
@@ -852,29 +1452,29 @@
         }
         const d = mouthOpen ? eatDir : dir;
         const name = ['up', 'down', 'left', 'right'][d] + (mouthOpen && d !== 0 ? '_open' : '');
-        const pic = img[name], size = CELL - 4;
-        const mxp = GX + mx * CELL + 2, myp = GY + my * CELL + 2;
+        const pic = img[name], size = cell - 4;
+        const mxp = GX + mx * cell + 2, myp = GY + my * cell + 2;
         if (pic && pic.naturalWidth) g.drawImage(pic, mxp + size * (1 - sx) / 2, myp + size * (1 - sy), size * sx, size * sy);
         if (!additionMode && grid[mx][my]) {
             g.font = 'bold 21px Arial, sans-serif';
             g.textAlign = 'center';
             g.textBaseline = 'middle';
             g.fillStyle = '#000';
-            g.fillText(String(grid[mx][my]), GX + mx * CELL + CELL / 2, GY + my * CELL + CELL / 2 + 1);
+            g.fillText(String(grid[mx][my]), GX + mx * cell + cell / 2, GY + my * cell + cell / 2 + 1);
         }
         if (animOn) {        // the food: thrown out along a curve, fading at the end
             const grav = 7;
             const fade = age < 0.35 ? 1 : Math.max(0, 1 - (age - 0.35) / (EAT_ANIM_S - 0.35));
-            const cx = GX + eat.cellX * CELL, cy = GY + eat.cellY * CELL;
+            const cx = GX + eat.cellX * cell, cy = GY + eat.cellY * cell;
             g.globalAlpha = fade;
             for (const c of eat.crumbs) {
-                const x = c.x + c.vx * age, y = c.y + c.vy * age + 0.5 * grav * age * age, sz = c.size * CELL;
+                const x = c.x + c.vx * age, y = c.y + c.vy * age + 0.5 * grav * age * age, sz = c.size * cell;
                 g.fillStyle = c.col;
-                g.fillRect(cx + x * CELL - sz / 2, cy + y * CELL - sz / 2, sz, sz);
+                g.fillRect(cx + x * cell - sz / 2, cy + y * cell - sz / 2, sz, sz);
             }
             if (eat.spat) {  // a wrong answer, spat back out, spinning away
                 g.save();
-                g.translate(cx + (0.5 + eat.spatVx * age) * CELL, cy + (0.4 - 1.8 * age + 0.5 * grav * age * age) * CELL);
+                g.translate(cx + (0.5 + eat.spatVx * age) * cell, cy + (0.4 - 1.8 * age + 0.5 * grav * age * age) * cell);
                 g.rotate(eat.spatVx * 400 * age * Math.PI / 180);
                 g.font = 'bold 20px Arial, sans-serif';
                 g.textAlign = 'center';
@@ -1085,7 +1685,8 @@
         if (k === 'm' || k === 'M') { Sound.setMuted(!Sound.muted); return; }
         if (k === 'f' || k === 'F') { toggleFullscreen(); return; }
         if (k === 'Escape') {
-            if (state === 'mode' || state === 'settings' || state === 'scores') { state = 'menu'; Sound.play('back'); }
+            if (state === 'math' || state === 'words') { state = 'mode'; Sound.play('back'); }
+            else if (state === 'mode' || state === 'settings' || state === 'scores') { state = 'menu'; Sound.play('back'); }
             else if (state === 'over') goMenu();
             else if (state === 'game') togglePause();     // the pause screen has Quit to Menu
             return;
