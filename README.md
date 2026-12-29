@@ -12,6 +12,8 @@ High scores are saved in each browser (`localStorage`), so each device keeps its
 
 **Controls:** arrows or WASD move, Space or Enter eats, P or Esc pauses, M mutes, F switches full screen. On touch screens a pad and an Eat button appear.
 
+**On the web:** https://tjhudak.github.io/manic-muncher/ (GitHub Pages, from the repository `tjhudak/manic-muncher`, branch `main`). Publishing a new version sends every change in this folder except what `.gitignore` leaves out (`source/`, the masters, stays here). Rebuild `assets/` first if a master changed.
+
 **Trying it locally:** browsers won't load the sounds from a page opened as a plain file, so serve the folder:
 
     python -m http.server 8765
