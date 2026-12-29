@@ -418,13 +418,27 @@
     let deckPix = null, holoPix = null, boardPix = null, boardPixVersion = -1;
 
     function layout() {
-        W = window.innerWidth;
-        H = window.innerHeight;
-        dpr = Math.min(window.devicePixelRatio || 1, 3);
-        canvas.width = Math.round(W * dpr);
-        canvas.height = Math.round(H * dpr);
-        canvas.style.width = W + 'px';
-        canvas.style.height = H + 'px';
+        layouts++;
+        // The canvas fills the window by CSS. Its real size can be a fraction of a CSS pixel (1080 / 2.75 = 392.7)
+        // while innerWidth says 393; a bitmap 1 px off is stretched by the browser and the whole game goes soft.
+        // So take the exact size: the device-pixel box the browser reports, else the fractional CSS box.
+        const r = canvas.getBoundingClientRect();
+        W = r.width || window.innerWidth;
+        H = r.height || window.innerHeight;
+        const vvScale = window.visualViewport ? (window.visualViewport.scale || 1) : 1;
+        // The box is trusted only when it agrees with size x pixel ratio: Chrome's phone emulation reports the CSS
+        // size there (390x844 on a 3x screen), and a bitmap made from it was drawn at 1x and stretched 3x.
+        const ratio0 = window.devicePixelRatio || 1;
+        const boxOk = devBox && Math.abs(devBox[0] - W * ratio0) < 1.5 && Math.abs(devBox[1] - H * ratio0) < 1.5;
+        if (boxOk && Math.abs(vvScale - 1) < 0.01) {
+            canvas.width = devBox[0];
+            canvas.height = devBox[1];
+        } else {                                 // pinched in: draw finer so the zoom stays sharp
+            const ratio = Math.min((window.devicePixelRatio || 1) * vvScale, 6);
+            canvas.width = Math.round(W * ratio);
+            canvas.height = Math.round(H * ratio);
+        }
+        dpr = canvas.width / W;
         touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
         portrait = H > W;
         let sky = false;
@@ -460,7 +474,20 @@
         }
     }
     let resizeTimer = 0;
-    window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(layout, 250); });
+    const scheduleLayout = () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(layout, 150); };
+    window.addEventListener('resize', scheduleLayout);
+    window.addEventListener('orientationchange', scheduleLayout);
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', scheduleLayout);
+    let devBox = null;                       // the canvas's size in device pixels, exact (Chrome, Firefox; not Safari)
+    try {
+        new ResizeObserver(es => {
+            const b = es[0].devicePixelContentBoxSize;
+            if (b && b[0]) {
+                const nb = [b[0].inlineSize, b[0].blockSize];
+                if (!devBox || nb[0] !== devBox[0] || nb[1] !== devBox[1]) { devBox = nb; scheduleLayout(); }
+            }
+        }).observe(canvas, {box: 'device-pixel-content-box'});
+    } catch (e) { /* older browser: the fractional CSS box is used */ }
 
     // A picture to draw into, at the panel's scale and the screen's sharpness
     function panelCanvas(w, h) {
@@ -471,16 +498,36 @@
         g.scale(s * dpr, s * dpr);
         return [c, g];
     }
+    // Put a panelCanvas on screen pixel for pixel. Drawn through the panel transform it lands at a fractional
+    // device-pixel offset (px * dpr) and a slightly wrong size (the ceil), so the browser resamples it and the
+    // numbers on it go soft. On phones (dpr like 2.625, s ~ 0.6) that happened nearly every time.
+    function blit(g, c) {
+        g.save();
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.drawImage(c, Math.round(px * dpr), Math.round(py * dpr));
+        g.restore();
+    }
 
     // ------------------------------------------------------------------ drawing helpers (panel coordinates)
     function holoText(g, text, x, y, font, align = 'center', core = 'rgb(215,250,255)', glow = 'rgba(80,220,255,0.24)') {
         g.font = font;
         g.textAlign = align;
         g.textBaseline = 'middle';
-        g.fillStyle = glow;
-        for (let dx = -2; dx <= 2; dx += 2)
-            for (let dy = -2; dy <= 2; dy += 2)
-                if (dx || dy) g.fillText(text, x + dx, y + dy);
+        const m = /(\d+(?:\.\d+)?)px/.exec(font);
+        const cssSize = (m ? parseFloat(m[1]) : 16) * s;
+        if (cssSize < 13) {           // small text: glow copies only smear the glyphs, draw once
+            g.fillStyle = core;
+            g.fillText(text, x, y);
+            return;
+        }
+        // The glow is a soft outline behind the letters, not copies of them shifted about: shifted copies sit
+        // about one stroke-width off on a phone and read as a blurred double edge.
+        g.save();
+        g.strokeStyle = glow;
+        g.lineJoin = 'round';
+        g.lineWidth = 2.5 / Math.max(s, 0.1);    // 2.5 CSS px, any scale
+        g.strokeText(text, x, y);
+        g.restore();
         g.fillStyle = core;
         g.fillText(text, x, y);
     }
@@ -510,7 +557,7 @@
             }
             deckPix = c;
         }
-        g.drawImage(deckPix, 0, 0, PW, PH);
+        blit(g, deckPix);
     }
 
     function roundRect(g, x, y, w, h, r) {
@@ -535,7 +582,7 @@
             for (let yy = y + 4; yy < y + h - 4; yy += 3) d.fillRect(x + 4, yy, w - 8, 1);
             holoPix = c;
         }
-        g.drawImage(holoPix, 0, 0, PW, PH);
+        blit(g, holoPix);
         g.save();
         roundRect(g, x + 4, y + 4, w - 8, h - 8, 12);
         g.clip();
@@ -751,7 +798,7 @@
             boardPix = c;
             boardPixVersion = boardVersion;
         }
-        g.drawImage(boardPix, 0, 0, PW, PH);
+        blit(g, boardPix);
         const gw = GRID * CELL, pulse = 0.75 + 0.25 * Math.sin(t * 1.8);
         for (const [w, a] of [[4, 60], [1.5, 170]]) {
             g.strokeStyle = `rgba(80,220,255,${a * pulse / 255})`;
@@ -947,6 +994,33 @@
         ctx.restore();
         drawPad(ctx);
         drawMute(ctx);
+        if (DEBUG) drawDebug(ctx);
+    }
+
+    // ?debug=1 in the address: the numbers the screen is built from, to compare blurry vs sharp on a phone
+    const DEBUG = /[?&]debug=1/.test(location.search);
+    let layouts = 0;
+    function drawDebug(g) {
+        const vv = window.visualViewport;
+        const r = canvas.getBoundingClientRect();
+        const lines = [
+            `layouts ${layouts}  devBox ${devBox ? devBox.join('x') : 'none'}`,
+            `inner ${window.innerWidth}x${window.innerHeight}  rect ${r.width.toFixed(2)}x${r.height.toFixed(2)}`,
+            `vv ${vv ? vv.width.toFixed(2) + 'x' + vv.height.toFixed(2) + ' @' + vv.scale.toFixed(3) : 'none'}`,
+            `devicePixelRatio ${window.devicePixelRatio}  dpr ${dpr.toFixed(4)}`,
+            `canvas ${canvas.width}x${canvas.height}  css ${canvas.clientWidth}x${canvas.clientHeight}`,
+            `s ${s.toFixed(4)}  px ${px.toFixed(2)} py ${py.toFixed(2)}`,
+        ];
+        g.save();
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        g.fillStyle = 'rgba(0,0,0,0.75)';
+        g.fillRect(0, 60, 300, lines.length * 15 + 8);
+        g.fillStyle = '#ff0';
+        g.font = '11px monospace';
+        g.textAlign = 'left';
+        g.textBaseline = 'top';
+        lines.forEach((l, i) => g.fillText(l, 5, 64 + i * 15));
+        g.restore();
     }
 
     // ------------------------------------------------------------------ input

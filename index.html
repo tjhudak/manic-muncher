@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#2e283a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -15,8 +15,8 @@
 <link rel="icon" type="image/png" href="assets/img/right_open.png">
 <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #2e283a; }
-    body { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
-    canvas { display: block; position: fixed; left: 0; top: 0; }
+    body { touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+    canvas { display: block; position: fixed; left: 0; top: 0; width: 100%; height: 100%; }
     #nameBox { position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
                background: rgba(0, 0, 0, 0.45); font-family: Arial, sans-serif; }
     #nameBox.show { display: flex; }
@@ -42,8 +42,8 @@
         <div class="row"><button id="nameSkip">Skip</button><button id="nameOk">Save</button></div>
     </div>
 </div>
-<script src="js/audio.js?v=20261229"></script>
-<script src="js/yard.js?v=20261229"></script>
-<script src="js/game.js?v=20261229"></script>
+<script src="js/audio.js?v=20261229g"></script>
+<script src="js/yard.js?v=20261229g"></script>
+<script src="js/game.js?v=20261229g"></script>
 </body>
 </html>
