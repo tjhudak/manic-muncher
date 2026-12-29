@@ -45,7 +45,7 @@
     let wordSentence = '', wordTarget = null, wordCorrectWord = '';
     let workOverlay = null, pendingGameOver = false;
     let maxTarget = Math.min(20, Math.max(5, parseInt(localStorage.getItem('mm_maxTarget') || '10', 10)));
-    let incrementalMode = localStorage.getItem('mm_incremental') === 'true';
+    let incrementalMode = localStorage.getItem('mm_incremental') !== 'false';
     let score = 0, shownScore = 0, lives = 3, streak = 0;
     let mx = 3, my = 3, dir = 0, eatDir = 0;
     let lastEatenNumber = 0, lastEatenExpr = '';
