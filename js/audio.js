@@ -10,7 +10,7 @@
 // loops.json says where the loop window starts and how long it is.
 
 const Sound = (() => {
-    const NAMES = ['back', 'bump', 'game_medley', 'game_over', 'high_score', 'hover', 'last_life', 'life_lost',
+    const NAMES = ['back', 'boss_tune', 'bump', 'game_medley', 'game_over', 'high_score', 'hover', 'last_life', 'life_lost',
         'menu_tune', 'munch_1', 'munch_2', 'munch_3', 'munch_wrong', 'name_key', 'new_target', 'pause', 'ready_go',
         'round_clear', 'score_tick', 'select', 'step', 'streak_1', 'streak_2', 'streak_3', 'streak_4', 'streak_5',
         'streak_6', 'streak_7', 'streak_8', 'unpause'];

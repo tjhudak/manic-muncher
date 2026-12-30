@@ -96,7 +96,7 @@
             ];
         } else if (mutation === 'signFlip') {
             const wrongMid = c + b;
-            if (wrongMid % a !== 0 || wrongMid / a === x || wrongMid <= 0) return null;
+            if (wrongMid % a !== 0 || wrongMid / a === x) return null;
             claimed = wrongMid / a;
             steps = [
                 {text: eq, note: 'Start', bad: false},
@@ -113,7 +113,6 @@
             ];
         } else if (mutation === 'offByOne') {
             claimed = x + (irnd(0, 1) ? 1 : -1);
-            if (claimed < 1) claimed = x + 1;
             steps = [
                 {text: eq, note: 'Start', bad: false},
                 {text: `${a}x = ${mid}`, note: b >= 0 ? `Subtract ${b} from both sides` : `Add ${-b} to both sides`, bad: false},
@@ -125,7 +124,6 @@
 
     // Incremental tier 1: a(x + b) = c — distribute first, then undo as before.
     function makeAlgebraTier1(a, x, b, mutation) {
-        if (x + b <= 1) return null; // keep the right side positive
         const c = a * (x + b);
         const eq = `${a}(x${b >= 0 ? '+' + b : '-' + Math.abs(b)})=${c}`;
         const expanded = `${a}x${b >= 0 ? '+' + a * b : '-' + a * Math.abs(b)}=${c}`;
@@ -141,7 +139,7 @@
                 {text: `x = ${x}`, note: `Divide both sides by ${a}`, bad: false},
             ];
         } else if (mutation === 'forgotDistribute') {
-            if ((c - b) % a !== 0 || (c - b) / a === x || (c - b) / a <= 0) return null;
+            if ((c - b) % a !== 0 || (c - b) / a === x) return null;
             claimed = (c - b) / a;
             steps = [
                 {text: eq, note: 'Start', bad: false},
@@ -150,7 +148,7 @@
             ];
         } else if (mutation === 'signFlip') {
             const wrongMid = c + a * b;
-            if (wrongMid % a !== 0 || wrongMid / a === x || wrongMid <= 0) return null;
+            if (wrongMid % a !== 0 || wrongMid / a === x) return null;
             claimed = wrongMid / a;
             steps = [
                 {text: eq, note: 'Start', bad: false},
@@ -168,7 +166,6 @@
             ];
         } else if (mutation === 'offByOne') {
             claimed = x + (irnd(0, 1) ? 1 : -1);
-            if (claimed < 1) claimed = x + 1;
             steps = [
                 {text: eq, note: 'Start', bad: false},
                 {text: expanded, note: `Distribute ${a}`, bad: false},
@@ -184,7 +181,6 @@
         if (a <= d) return null;
         const diff = a - d;
         const e = diff * x + b;
-        if (e <= 0) return null; // keep the right side positive
         const eq = `${a}x${b >= 0 ? '+' + b : '-' + Math.abs(b)}=${d}x${e >= 0 ? '+' + e : '-' + Math.abs(e)}`;
         const combined = `${diff}x${b >= 0 ? '+' + b : '-' + Math.abs(b)}=${e}`;
         const mid = e - b; // diff*x
@@ -199,7 +195,7 @@
                 {text: `x = ${x}`, note: `Divide both sides by ${diff}`, bad: false},
             ];
         } else if (mutation === 'forgotDx') {
-            if ((e - b) % a !== 0 || (e - b) / a === x || (e - b) / a <= 0) return null;
+            if ((e - b) % a !== 0 || (e - b) / a === x) return null;
             claimed = (e - b) / a;
             steps = [
                 {text: eq, note: 'Start', bad: false},
@@ -207,7 +203,7 @@
                 {text: `x = ${claimed}`, note: `Divide both sides by ${a}`, bad: false},
             ];
         } else if (mutation === 'forgotCombine') {
-            if (e % a !== 0 || e / a === x || e / a <= 0) return null;
+            if (e % a !== 0 || e / a === x) return null;
             claimed = e / a;
             steps = [
                 {text: eq, note: 'Start', bad: false},
@@ -216,7 +212,7 @@
             ];
         } else if (mutation === 'signFlip') {
             const wrongMid = e + b;
-            if (wrongMid % diff !== 0 || wrongMid / diff === x || wrongMid <= 0) return null;
+            if (wrongMid % diff !== 0 || wrongMid / diff === x) return null;
             claimed = wrongMid / diff;
             steps = [
                 {text: eq, note: 'Start', bad: false},
@@ -234,7 +230,6 @@
             ];
         } else if (mutation === 'offByOne') {
             claimed = x + (irnd(0, 1) ? 1 : -1);
-            if (claimed < 1) claimed = x + 1;
             steps = [
                 {text: eq, note: 'Start', bad: false},
                 {text: combined, note: `Subtract ${d}x from both sides`, bad: false},
@@ -243,6 +238,84 @@
             ];
         } else return null;
         return {a, d, b, c: e, x, correctX: x, claimedX: claimed, eq, steps, mutation};
+    }
+
+    // Incremental tier 3: (ax + b)/d = e — divide first, then undo. d divides ax+b by construction.
+    function makeAlgebraTier3(a, d, x, b, mutation) {
+        const num = a * x + b;
+        if (num % d !== 0) return null;
+        const e = num / d;
+        const eq = `(${a}x${b >= 0 ? '+' + b : '-' + Math.abs(b)})/${d}=${e}`;
+        const mid = num; // ax + b
+        let claimed, steps;
+        if (mutation === 'correct') {
+            claimed = x;
+            steps = [
+                {text: eq, note: 'Start', bad: false},
+                {text: `${a}x${b >= 0 ? '+' + b : '-' + Math.abs(b)} = ${mid}`, note: `Multiply both sides by ${d}`, bad: false},
+                {text: `${a}x = ${mid - b}`, note: b >= 0 ? `Subtract ${b} from both sides` : `Add ${-b} to both sides`, bad: false},
+                {text: `x = ${x}`, note: `Divide both sides by ${a}`, bad: false},
+            ];
+        } else if (mutation === 'forgotMultiply') {
+            if (e % a !== 0 || e / a === x) return null;
+            claimed = e / a;
+            steps = [
+                {text: eq, note: 'Start', bad: false},
+                {text: `${a}x = ${e}`, note: `Skipped multiplying by ${d} — treated the fraction as ${a}x = ${e}`, bad: true},
+                {text: `x = ${claimed}`, note: `Divide both sides by ${a}`, bad: false},
+            ];
+        } else if (mutation === 'signFlip') {
+            const wrongMid = mid + b;
+            if (wrongMid % a !== 0 || wrongMid / a === x) return null;
+            claimed = wrongMid / a;
+            steps = [
+                {text: eq, note: 'Start', bad: false},
+                {text: `${a}x${b >= 0 ? '+' + b : '-' + Math.abs(b)} = ${mid}`, note: `Multiply both sides by ${d}`, bad: false},
+                {text: `${a}x = ${wrongMid}`, note: b >= 0 ? `Should subtract ${b}, not add it` : `Should add ${-b}, not subtract it`, bad: true},
+                {text: `x = ${claimed}`, note: `Divide both sides by ${a}`, bad: false},
+            ];
+        } else if (mutation === 'forgotDivide') {
+            claimed = mid - b;
+            steps = [
+                {text: eq, note: 'Start', bad: false},
+                {text: `${a}x${b >= 0 ? '+' + b : '-' + Math.abs(b)} = ${mid}`, note: `Multiply both sides by ${d}`, bad: false},
+                {text: `${a}x = ${mid - b}`, note: b >= 0 ? `Subtract ${b} from both sides` : `Add ${-b} to both sides`, bad: false},
+                {text: `x = ${claimed}`, note: `Forgot to divide by ${a}`, bad: true},
+            ];
+        } else if (mutation === 'offByOne') {
+            claimed = x + (irnd(0, 1) ? 1 : -1);
+            steps = [
+                {text: eq, note: 'Start', bad: false},
+                {text: `${a}x${b >= 0 ? '+' + b : '-' + Math.abs(b)} = ${mid}`, note: `Multiply both sides by ${d}`, bad: false},
+                {text: `${a}x = ${mid - b}`, note: b >= 0 ? `Subtract ${b} from both sides` : `Add ${-b} to both sides`, bad: false},
+                {text: `x = ${claimed}`, note: `Division slip: ${mid - b} ÷ ${a} is ${x}, not ${claimed}`, bad: true},
+            ];
+        } else return null;
+        return {a, d, b, c: e, x, correctX: x, claimedX: claimed, eq, steps, mutation};
+    }
+
+    // Boss mix: pick one of the four algebra forms at random, with wider ranges.
+    function makeAlgebraBoss(mutation) {
+        const form = irnd(0, 3);
+        if (form === 0) {
+            const a = irnd(2, 6); let x = irnd(-6, 10); if (x === 0) x = 3;
+            let b = irnd(-6, 8); if (b === 0) b = 2;
+            return makeAlgebraProblem(a, x, b, mutation);
+        } else if (form === 1) {
+            const a = irnd(2, 6); let x = irnd(-5, 9); if (x === 0) x = 3;
+            let b = irnd(-5, 7); if (b === 0) b = 2;
+            return makeAlgebraTier1(a, x, b, mutation);
+        } else if (form === 2) {
+            const a = irnd(4, 7); const d = irnd(2, 3); if (a <= d) return null;
+            let x = irnd(-5, 9); if (x === 0) x = 3;
+            let b = irnd(-5, 7); if (b === 0) b = 2;
+            return makeAlgebraTier2(a, d, x, b, mutation);
+        } else {
+            const a = irnd(2, 5); const d = irnd(2, 4);
+            let x = irnd(-5, 9); if (x === 0) x = 3;
+            let b = irnd(-5, 7); if (b === 0) b = 2;
+            return makeAlgebraTier3(a, d, x, b, mutation);
+        }
     }
 
     // Order of Operations: one expression, a claimed answer. 'correct' follows PEMDAS;
@@ -306,6 +379,25 @@
             expr = `${a}^${b}+${c}*${d}`; correct = a ** b + c * d; wrong = a * b + c * d;
             cSteps = [S(expr, 'Start'), S(`${a}^${b} = ${a ** b}`, 'Exponent first'), S(`${c}*${d} = ${c * d}`, 'Then multiplication'), S(`${a ** b}+${c * d} = ${correct}`, 'Then add')];
             wSteps = [S(expr, 'Start'), S(`${a}^${b} = ${a * b}`, 'Exponent treated as multiplication — wrong', true), S(`${c}*${d} = ${c * d}`, 'Then multiplied'), S(`${a * b}+${c * d} = ${wrong}`, 'Then added')];
+        } else if (t === 12) { // a + (negative)*c: negative operand, multiplication first
+            expr = `${a}+(${b})*${c}`; correct = a + b * c; wrong = (a + b) * c;
+            cSteps = [S(expr, 'Start'), S(`(${b})*${c} = ${b * c}`, 'Multiplication first'), S(`${a}+${b * c} = ${correct}`, 'Then add')];
+            wSteps = [S(expr, 'Start'), S(`${a}+(${b}) = ${a + b}`, 'Added first — wrong order', true), S(`${a + b}*${c} = ${wrong}`, 'Then multiplied')];
+        } else if (t === 13) { // a - (negative)/c: division first, subtracting a negative adds
+            if (b % c !== 0) return null;
+            expr = `${a}-(${b})/${c}`; correct = a - b / c; wrong = Math.round((a - b) / c);
+            if (wrong === correct) return null;
+            cSteps = [S(expr, 'Start'), S(`(${b})/${c} = ${b / c}`, 'Division first'), S(`${a}-${b / c} = ${correct}`, 'Then subtract (a negative, so it adds)')];
+            wSteps = [S(expr, 'Start'), S(`${a}-(${b}) = ${a - b}`, 'Subtracted first — wrong order', true), S(`${a - b}/${c} = ${wrong}`, 'Then divided')];
+        } else if (t === 14) { // (negative)^2 + c: exponent first, a negative squared is positive
+            if (a ** b === a * b) return null;
+            expr = `(${a})^${b}+${c}`; correct = a ** b + c; wrong = a * b + c;
+            cSteps = [S(expr, 'Start'), S(`(${a})^${b} = ${a ** b}`, 'Exponent first — negative squared is positive'), S(`${a ** b}+${c} = ${correct}`, 'Then add')];
+            wSteps = [S(expr, 'Start'), S(`(${a})^${b} = ${a * b}`, 'Exponent treated as multiplication — wrong', true), S(`${a * b}+${c} = ${wrong}`, 'Then added')];
+        } else if (t === 15) { // (a + negative)*c: parentheses first
+            expr = `(${a}+(${b}))*${c}`; correct = (a + b) * c; wrong = a + b * c;
+            cSteps = [S(expr, 'Start'), S(`${a}+(${b}) = ${a + b}`, 'Parentheses first'), S(`${a + b}*${c} = ${correct}`, 'Then multiply')];
+            wSteps = [S(expr, 'Start'), S(`(${b})*${c} = ${b * c}`, 'Ignored the parentheses, multiplied first', true), S(`${a}+${b * c} = ${wrong}`, 'Then added')];
         } else return null;
         if (correct === wrong) return null;
         return {expr, correct, claimed: mutation === 'correct' ? correct : wrong, steps: mutation === 'correct' ? cSteps : wSteps, mutation};
@@ -435,37 +527,52 @@
         } else if (algebraMode) {
             targetNumber = 0;
             algebraGrid = Array.from({length: N}, () => Array(N).fill(null));
-            // Incremental: round 0 is ax + b = c, round 1 adds a(x + b) = c, round 2+ adds ax + b = dx + e.
-            // Without Incremental, only the first form, with slightly larger numbers each round.
-            const algebraTier = incrementalMode ? Math.min(2, additionRound) : 0;
+            // Incremental: round 0 ax+b=c, round 1 a(x+b)=c, round 2 ax+b=dx+e, round 3 (ax+b)/d=e,
+            // round 4+ (boss) mixes all four forms on an 8x8 board. Without Incremental, only the first form.
+            const isBoss = incrementalMode && additionRound >= 4;
+            const algebraTier = incrementalMode ? Math.min(3, additionRound) : 0;
             const aMax = additionRound === 0 ? 4 : additionRound === 1 ? 5 : 6;
             const xMax = additionRound === 0 ? 6 : additionRound === 1 ? 9 : 10;
             const bMin = additionRound === 0 ? -3 : -5;
             const bMax = additionRound === 0 ? 5 : 6;
             const makeCell = (mutation) => {
+                if (isBoss) {
+                    for (let tries = 0; tries < 30; ++tries) {
+                        const p = makeAlgebraBoss(mutation);
+                        if (p) return p;
+                    }
+                    return null;
+                }
                 for (let tries = 0; tries < 20; ++tries) {
                     if (algebraTier === 0) {
                     const a = irnd(2, aMax);
-                    const x = irnd(2, xMax);
+                    let x = irnd(-4, xMax); if (x === 0) x = 2;
                     let b = irnd(bMin, bMax);
                     if (b === 0) b = 1;
                     const p = makeAlgebraProblem(a, x, b, mutation);
                     if (p) return p;
                     } else if (algebraTier === 1) {
                         const a = irnd(2, 5);
-                        const x = irnd(2, 9);
+                        let x = irnd(-4, 9); if (x === 0) x = 2;
                         let b = irnd(-4, 6);
                         if (b === 0) b = 1;
                         const p = makeAlgebraTier1(a, x, b, mutation);
                         if (p) return p;
-                    } else {
+                    } else if (algebraTier === 2) {
                         const a = irnd(4, 6);
                         const d = irnd(2, 3);
                         if (a <= d) continue;
-                        const x = irnd(2, 9);
+                        let x = irnd(-4, 9); if (x === 0) x = 2;
                         let b = irnd(-4, 6);
                         if (b === 0) b = 1;
                         const p = makeAlgebraTier2(a, d, x, b, mutation);
+                        if (p) return p;
+                    } else {
+                        const a = irnd(2, 5);
+                        const d = irnd(2, 4);
+                        let x = irnd(-5, 9); if (x === 0) x = 2;
+                        let b = irnd(-5, 7); if (b === 0) b = 2;
+                        const p = makeAlgebraTier3(a, d, x, b, mutation);
                         if (p) return p;
                     }
                 }
@@ -483,9 +590,11 @@
                 used.add(key);
                 placed++;
             }
-            const wrongMutations = algebraTier === 0 ? ['forgotDivide', 'signFlip', 'forgotB', 'offByOne']
+            const wrongMutations = isBoss ? ['forgotDivide', 'signFlip', 'forgotB', 'offByOne', 'forgotDistribute', 'forgotDx', 'forgotCombine', 'forgotMultiply']
+                : algebraTier === 0 ? ['forgotDivide', 'signFlip', 'forgotB', 'offByOne']
                 : algebraTier === 1 ? ['forgotDistribute', 'signFlip', 'forgotDivide', 'offByOne']
-                : ['forgotDx', 'forgotCombine', 'signFlip', 'forgotDivide', 'offByOne'];
+                : algebraTier === 2 ? ['forgotDx', 'forgotCombine', 'signFlip', 'forgotDivide', 'offByOne']
+                : ['forgotMultiply', 'signFlip', 'forgotDivide', 'offByOne'];
             for (let y = 0; y < N; ++y)
                 for (let x = 0; x < N; ++x) {
                     if (algebraGrid[x][y]) continue;
@@ -497,11 +606,13 @@
         } else if (ooMode) {
             targetNumber = 0;
             ooGrid = Array.from({length: N}, () => Array(N).fill(null));
-            // Incremental tiers are exclusive, not cumulative: round 0 is basic 3-term (0-3),
-            // round 1 is 4-term and simple exponents only (4-6, 8-9), round 2+ is division and
-            // exponents only (7-11). Without Incremental, stay on tier 0.
-            const ooTier = incrementalMode ? Math.min(2, additionRound) : 0;
-            const templates = ooTier === 0 ? [0, 1, 2, 3] : ooTier === 1 ? [4, 5, 6, 8, 9] : [7, 8, 9, 10, 11];
+            // Incremental tiers are exclusive: round 0 basic (0-3), round 1 4-term & exponents (4-6, 8-9),
+            // round 2 negatives, division & exponents (7-15), round 3+ (boss) mixes all templates on 8x8.
+            // Without Incremental, stay on tier 0.
+            const isBoss = incrementalMode && additionRound >= 4;
+            const ooTier = incrementalMode ? Math.min(3, additionRound) : 0;
+            const templates = isBoss ? [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+                : ooTier === 0 ? [0, 1, 2, 3] : ooTier === 1 ? [4, 5, 6, 8, 9] : [7, 8, 9, 10, 11, 12, 13, 14, 15];
             // Cycle through the tier's templates in order, so every board gets each one
             // about equally (16 cells / 5 templates). Random picks let one template
             // crowd out the rest, so a round 3 board could look like round 1.
@@ -515,6 +626,10 @@
                     else if (t === 9) { a = irnd(2, 9); b = irnd(2, 3); c = irnd(2, 3); d = 2; }
                     else if (t === 10) { a = irnd(2, 4); b = irnd(2, 4); c = irnd(2, 3); d = 2; }
                     else if (t === 11) { a = irnd(2, 3); b = irnd(2, 3); c = irnd(2, 4); d = irnd(2, 4); }
+                    else if (t === 12) { a = irnd(3, 12); b = -irnd(2, 5); c = irnd(2, 4); d = 2; }
+                    else if (t === 13) { c = irnd(2, 5); b = -c * irnd(2, 4); a = irnd(2, 12); d = 2; }
+                    else if (t === 14) { a = -irnd(2, 3); b = 2; c = irnd(2, 9); d = 2; }
+                    else if (t === 15) { a = irnd(4, 9); b = -irnd(2, 4); c = irnd(2, 4); d = 2; }
                     else if (t === 7) { c = irnd(2, 4); b = c * irnd(2, 4); a = irnd(2, 9); d = 2; } // b divisible by c by construction
                     else if (t === 1) { b = irnd(2, 9); c = irnd(2, 4); a = b * c + irnd(1, 9); d = 2; } // a > b*c by construction
                     else if (t === 3) { b = irnd(2, 9); a = b + irnd(1, 9); c = irnd(2, 4); d = 2; } // a > b by construction
@@ -591,7 +706,7 @@
         algebraMode = mode === 'algebra';
         ooMode = mode === 'order';
         wordMode = mode === 'sight';
-        boardSize = wordMode ? 2 : 4;
+        boardSize = wordMode ? 2 : 4;   // boss rounds (round 5+, Incremental, algebra/order) grow to 8 in rightBite
         score = 0; shownScore = 0; lives = 3; streak = 0; primesEaten = 0; additionRound = 0;
         lastEatenNumber = 0; lastEatenExpr = '';
         mx = Math.floor(boardSize / 2); my = Math.floor(boardSize / 2); dir = 0; eatDir = 0; eat = null; paused = false;
@@ -626,9 +741,13 @@
         primesEaten++;
         streak++;
         Sound.play(`munch_${irnd(1, 3)}`);
-        if (primesEaten >= 10) {             // ten right ones: a fresh board, with a fanfare
+        if (primesEaten >= 10) {            // ten right ones: a fresh board, with a fanfare
             if (additionMode || subtractionMode || algebraMode || ooMode) additionRound++;
+            const bossRound = incrementalMode && additionRound >= 4 && (algebraMode || ooMode);
+            boardSize = bossRound ? 8 : (wordMode ? 2 : 4);
             initGameData();
+            mx = Math.min(mx, boardSize - 1); my = Math.min(my, boardSize - 1);
+            if (bossRound) Sound.setMusic('boss_tune', true);
             Sound.play('round_clear');
             if (additionMode || subtractionMode) playLater('new_target', 1700);
         } else if (streak >= 2) {
@@ -1409,10 +1528,12 @@
         holoText(g, `High: ${highScore()}`, PW - 20, 28, 'bold 21px Arial, sans-serif', 'right');
         if (additionMode || subtractionMode) holoText(g, `Target: ${targetNumber}`, PW / 2, 28, 'bold 25px Arial, sans-serif', 'center', 'rgb(255,240,170)', 'rgba(255,190,60,0.24)');
         else if (ooMode || algebraMode) {
-            const tier = incrementalMode ? Math.min(2, additionRound) : 0;
-            const tierName = ooMode
-                ? (tier === 0 ? 'Basic' : tier === 1 ? '4-Term & Exponents' : 'Division & Exponents')
-                : (tier === 0 ? 'Basic' : tier === 1 ? 'Parentheses' : 'Both Sides');
+            const bossRound = incrementalMode && additionRound >= 4;
+            const tier = incrementalMode ? Math.min(3, additionRound) : 0;
+            const tierName = bossRound ? 'BOSS — Mixed'
+                : ooMode
+                ? (tier === 0 ? 'Basic' : tier === 1 ? '4-Term & Exponents' : 'Negatives, Division & Exponents')
+                : (tier === 0 ? 'Basic' : tier === 1 ? 'Parentheses' : tier === 2 ? 'Both Sides' : 'Division');
             holoText(g, `Round: ${additionRound + 1} — ${tierName}`, PW / 2, 94, 'bold 20px Arial, sans-serif', 'center', 'rgb(255,240,170)', 'rgba(255,190,60,0.24)');
         }
         for (let i = 0; i < 3; ++i) {                          // lives: lit pink-red, spent ones dark
